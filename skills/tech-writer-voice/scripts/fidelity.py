@@ -15,16 +15,32 @@
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import json
 import re
 import sys
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
 FENCE_RE = re.compile(r"^(\s*)(```+|~~~+)")
-INLINE_CODE_RE = re.compile(r"`([^`\n]+)`")
-URL_RE = re.compile(r"https?://[^\s)\]<>，。；]+")
-# 版本号、端口、日期、纯数字量：语体改写不该动到任何一个
-NUM_RE = re.compile(r"\bv?\d+(?:\.\d+)+(?:-[a-z0-9.]+)?\b|\b\d{4}-\d{2}-\d{2}\b")
+INLINE_CODE_RE = re.compile(r"(?<!`)(`+)(?!`)([^\n]+?)(?<!`)\1(?!`)")
+URL_RE = re.compile(r"https?://[^\s)\]<>，。；、！？：]+")
+NUM_RE = re.compile(
+    r"(?<![A-Za-z0-9_.])(?:[0-9]{4}-[0-9]{2}-[0-9]{2}"
+    r"|(?:v[0-9]+(?:\.[0-9]+)+|[0-9]+(?:\.[0-9]+){2,})(?:-[a-zA-Z0-9.]+)?"
+    r"|[+\-−]?[0-9]+(?:,[0-9]{3})*(?:\.[0-9]+)?(?:[ \t]*[%％]|[A-Za-zµμ]+)?)"
+    r"(?![A-Za-z0-9_]|\.[0-9])"
+)
+NUMBERING_RE = re.compile(r"(?m)^ {0,3}(?:#{1,6}[ \t]+[0-9]+(?:\.[0-9]+)+\.?|"
+                         r"(?:#{1,6}[ \t]+)?[0-9]+[.)、])[ \t]+")
+# Focus on inline destinations and reference definitions; this is not a full Markdown parser.
+LABEL_TEXT = r"(?:\\.|[^\[\]\\\n])*"
+LABEL = r"\[((?:\\.|[^\[\]\\\n]|\[" + LABEL_TEXT + r"\])*)\]"
+DESTINATION = r"(<[^<>\n]+>|(?:\\.|[^\s()\\<>]|\([^()\s]*\))+)"
+TITLE = r"(?:[ \t]+(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\)))?[ \t]*"
+INLINE_LINK = re.compile(r"(?<!\\)(!?)" + LABEL + r"\([ \t]*" + DESTINATION + TITLE + r"\)")
+REFERENCE_DEF = re.compile(r"(?m)^ {0,3}" + LABEL + r":[ \t]*(?:\n[ \t]*)?" + DESTINATION + TITLE + r"$")
+REFERENCE_USE = re.compile(r"(?<!\\)(!?)" + LABEL + r"(?:" + LABEL + r")?(?!\()")
 
 
 def code_blocks(text: str) -> list:
@@ -61,9 +77,52 @@ def strip_code(text: str) -> str:
     return "\n".join(out)
 
 
+def markdown_targets(prose: str) -> tuple[Counter, str]:
+    """Count link/image destinations but leave their display text editable."""
+    targets = Counter()
+    references = {}
+
+    def key(label):
+        return " ".join(label.split()).casefold()
+
+    def definition(match):
+        label, target = match.groups()
+        target = target.removeprefix("<").removesuffix(">")
+        references.setdefault(key(label), target)
+        targets["引用定义", target] += 1
+        return ""
+
+    def inline(match):
+        image, label, target = match.groups()
+        targets["图片" if image else "链接", target.removeprefix("<").removesuffix(">")] += 1
+        return INLINE_LINK.sub(inline, label) if not image else label
+
+    def reference(match):
+        image, label, ref = match.groups()
+        target = references.get(key(ref or label))
+        if target is None:
+            return match[0]
+        targets["图片" if image else "链接", target] += 1
+        return label
+
+    prose = REFERENCE_DEF.sub(definition, prose)
+    prose = INLINE_LINK.sub(inline, prose)
+    return targets, REFERENCE_USE.sub(reference, prose)
+
+
+def relative_image(directory: Path, target: str) -> Path | None:
+    """Resolve a local image without fetching remote resources."""
+    parts = urlsplit(re.sub(r"\\([()\\ ])", r"\1", target))
+    path = Path(unquote(parts.path))
+    if parts.scheme or parts.netloc or not parts.path or path.is_absolute():
+        return None
+    return directory / path
+
+
 def check(old_path: str, new_path: str) -> tuple:
-    old = Path(old_path).read_text(encoding="utf-8")
-    new = Path(new_path).read_text(encoding="utf-8")
+    old_file, new_file = Path(old_path), Path(new_path)
+    old = old_file.read_bytes().decode("utf-8")
+    new = new_file.read_bytes().decode("utf-8")
     results = []
 
     def add(name, ok, detail=""):
@@ -79,29 +138,34 @@ def check(old_path: str, new_path: str) -> tuple:
             not bad,
             f"{len(bn)} 块全部一致" if not bad else f"第 {bad} 块被改动")
 
-    # 2. 散文里的行内 code：改后不该出现改前没有的标识符
-    #    （反过来允许——语体改写可以删掉一句带 code 的话）
-    io = set(INLINE_CODE_RE.findall(strip_code(old)))
-    inn = set(INLINE_CODE_RE.findall(strip_code(new)))
-    # 只在代码块里出现过的标识符，第一次写进散文是正常的，不算新增
-    in_blocks = "\n".join(bn)
-    novel = sorted(c for c in (inn - io) if c not in in_blocks)
-    add("散文行内 code 无凭空新增", not novel,
-        "无" if not novel else f"改后多出：{novel}")
+    def compare(name, before, after):
+        lost, gained = before - after, after - before
+        detail = "；".join(f"{direction}：{sorted(values.elements())}"
+                          for direction, values in (("丢失", lost), ("新增", gained)) if values)
+        add(name, not (lost or gained), detail or "一致")
 
-    # 3. URL
-    uo, un = set(URL_RE.findall(old)), set(URL_RE.findall(new))
-    lost, gained = sorted(uo - un), sorted(un - uo)
-    add("URL 未被改写", not gained,
-        "无新增" if not gained else f"改后出现未见过的 URL：{gained}")
-    if lost:
-        add("URL 有减少（删段落时正常，确认一下）", True, f"改后不再出现：{lost}")
+    # Compare opaque tokens in both directions. Surrounding prose may be reordered.
+    old_prose, new_prose = (strip_code(t.replace("\r\n", "\n")) for t in (old, new))
+    compare("行内代码", *(Counter(m[2] for m in INLINE_CODE_RE.finditer(t))
+                        for t in (old_prose, new_prose)))
+    old_links, old_text = markdown_targets(INLINE_CODE_RE.sub(" ", old_prose))
+    new_links, new_text = markdown_targets(INLINE_CODE_RE.sub(" ", new_prose))
+    compare("Markdown 链接与图片目标", old_links, new_links)
+    compare("正文 URL", *(Counter(URL_RE.findall(t)) for t in (old_text, new_text)))
+    compare("数字、百分比、版本与日期", *(
+        Counter(NUM_RE.findall(NUMBERING_RE.sub("", URL_RE.sub(" ", t))))
+        for t in (old_text, new_text)
+    ))
 
-    # 4. 版本号 / 日期
-    no, nn = set(NUM_RE.findall(old)), set(NUM_RE.findall(new))
-    changed = sorted(nn - no)
-    add("版本号/日期无凭空新增", not changed,
-        "无" if not changed else f"改后出现未见过的：{changed}")
+    # A same-spelled relative URL can break solely because the output moved.
+    broken = []
+    for kind, target in old_links & new_links:
+        if kind == "图片":
+            before = relative_image(old_file.parent, target)
+            after = relative_image(new_file.parent, target)
+            if before and after and before.is_file() and not after.is_file():
+                broken.append(target)
+    add("原本存在的相对图片仍可打开", not broken, f"找不到：{sorted(broken)}" if broken else "无失联")
 
     ok = all(r["passed"] for r in results)
     return ok, results

@@ -463,6 +463,23 @@ FENCE_RE = re.compile(r"^(\s*)(```|~~~)")
 INLINE_CODE_RE = re.compile(r"`[^`\n]*`")
 URL_RE = re.compile(r"https?://\S+")
 LINK_TARGET_RE = re.compile(r"\]\([^)\n]*\)")
+# Mask only the ! of a supported inline or resolved reference image.
+IMAGE_LABEL = r"\[((?:\\.|[^\]\[\\\n])*)\]"
+IMAGE_RE = re.compile(r"(?<!\\)!" + IMAGE_LABEL + r"(?:\(|" + IMAGE_LABEL + r")?")
+REFERENCE_DEF_RE = re.compile(r"(?m)^ {0,3}" + IMAGE_LABEL + r":[ \t]*(?:\n[ \t]*)?\S")
+
+
+def mask_image_sigils(body: str) -> str:
+    normalize = lambda label: " ".join(label.split()).casefold()
+    refs = {normalize(label) for label in REFERENCE_DEF_RE.findall(body)}
+
+    def replace(match):
+        alt, ref = match.groups()
+        if match[0].endswith("(") or normalize(ref or alt) in refs:
+            return " " + match[0][1:]
+        return match[0]
+
+    return IMAGE_RE.sub(replace, body)
 
 
 def _blank(m: re.Match) -> str:
@@ -513,13 +530,12 @@ def mask_noncontent(text: str) -> str:
             out.append(" " * len(line))
             continue
 
-        # 普通行：行内代码 → URL → 链接目标（链接文字保留在正文里参与扫描）
-        masked = INLINE_CODE_RE.sub(_blank, line)
-        masked = URL_RE.sub(_blank, masked)
-        masked = LINK_TARGET_RE.sub(_blank, masked)
-        out.append(masked)
+        out.append(INLINE_CODE_RE.sub(_blank, line))
 
-    return "\n".join(out)
+    # Resolve image references after excluding code, before blanking link targets.
+    body = mask_image_sigils("\n".join(out))
+    return "\n".join(LINK_TARGET_RE.sub(_blank, URL_RE.sub(_blank, line))
+                     for line in body.split("\n"))
 
 
 def is_indented_code(line: str) -> bool:

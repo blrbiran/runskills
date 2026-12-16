@@ -1,0 +1,143 @@
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+SKILLS = Path(__file__).resolve().parents[1] / 'skills'
+SCAN = SKILLS / 'tech-writer-deslop/scripts/scan.py'
+FIDELITY = SKILLS / 'tech-writer-voice/scripts/fidelity.py'
+
+
+def run_tool(script, *args):
+    proc = subprocess.run([sys.executable, str(script), *map(str, args), '--json'],
+                          check=False, capture_output=True, text=True, encoding='utf-8')
+    if proc.returncode not in (0, 1) or not proc.stdout:
+        raise AssertionError(proc.stderr or f'Unexpected exit {proc.returncode}')
+    return proc.returncode, json.loads(proc.stdout)
+
+
+class DeslopScanTests(unittest.TestCase):
+    def test_image_markup_is_not_a_prose_exclamation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            article = Path(tmp) / 'article.md'
+            article.write_text('这段文字不是感叹句。\n\n![退款流程](assets/退款.png)\n'
+                               '![另一个例子][flow]\n\n[flow]: assets/flow.png\n', encoding='utf-8')
+            status, result = run_tool(SCAN, article)
+            self.assertEqual(status, 0)
+            self.assertEqual(result[0]['density']['exclaim']['count'], 0)
+
+    def test_real_exclamations_are_not_hidden(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            article = Path(tmp) / 'article.md'
+            article.write_text('这个感叹号是真的！\n\n![退款图！](refund.png)\n'
+                               '这里的 \\![示例](x.png) 是字面符号。\n', encoding='utf-8')
+            status, result = run_tool(SCAN, article)
+            self.assertEqual(status, 0)
+            self.assertEqual(result[0]['density']['exclaim']['count'], 3)
+
+    def test_counts_only_unresolved_reference_image_sigils(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            article = Path(tmp) / 'article.md'
+            article.write_text('![缩略图]\n![不存在][missing]\n\n[缩略图]: assets/flow.png\n',
+                               encoding='utf-8')
+            _, result = run_tool(SCAN, article)
+            self.assertEqual(result[0]['density']['exclaim']['count'], 1)
+            # Check each case separately so two counting errors cannot cancel each other.
+            for text, count in (('![缩略图]\n\n[缩略图]: assets/flow.png\n', 0),
+                                ('![不存在][missing]\n', 1)):
+                with self.subTest(text=text):
+                    article.write_text(text, encoding='utf-8')
+                    _, result = run_tool(SCAN, article)
+                    self.assertEqual(result[0]['density']['exclaim']['count'], count)
+
+
+class VoiceFidelityTests(unittest.TestCase):
+    BASE = ('## 2. 行为说明\n\n执行 `--profile core`，处理 8 项，成功率 80%。\n'
+            '以 2026-12-15 的 `v7.1.0` 为基准，参照 [官方文档](https://example.com/spec)。\n'
+            '![流程图](assets/flow.png)\n\n```sh\nexample --dry-run\n```\n')
+
+    def compare(self, old_text, new_text):
+        with tempfile.TemporaryDirectory() as tmp:
+            old, new = Path(tmp) / 'old.md', Path(tmp) / 'new.md'
+            old.write_text(old_text, encoding='utf-8')
+            new.write_text(new_text, encoding='utf-8')
+            return run_tool(FIDELITY, old, new)
+
+    def test_rejects_removed_or_changed_technical_content(self):
+        for old, new in (
+            (' `--profile core`', ''),
+            ('https://example.com/spec', 'https://example.com/other'),
+            ('[官方文档](https://example.com/spec)', '官方文档'),
+            ('8 项', '9 项'),
+            ('80%', '90%'),
+            ('2026-12-15', ''),
+            (' `v7.1.0`', ''),
+            ('assets/flow.png', 'assets/not-there.png'),
+            ('![流程图](assets/flow.png)', '流程图'),
+            ('example --dry-run', 'example --help'),
+        ):
+            with self.subTest(old=old, new=new):
+                status, result = self.compare(self.BASE, self.BASE.replace(old, new))
+                self.assertEqual(status, 1, result)
+                self.assertFalse(result['passed'])
+
+    def test_accepts_prose_alt_text_and_section_number_changes(self):
+        for old, new in (
+            ('## 2. 行为说明', '## 9.1 我们怎么验'),
+            ('处理 8 项', '会处理 8 项'),
+            ('![流程图]', '![退款请求经过哪些步骤]'),
+            ('[官方文档]', '[查看官方文档]'),
+        ):
+            with self.subTest(new=new):
+                status, result = self.compare(self.BASE, self.BASE.replace(old, new))
+                self.assertEqual(status, 0, result)
+                self.assertTrue(result['passed'])
+
+    def test_rejects_a_changed_reference_image_target(self):
+        old = '![流程图][flow]\n\n[flow]: <assets/退款 流程.png> "流程图"\n'
+        status, result = self.compare(old, old.replace('退款 流程.png', '另一张图.png'))
+        self.assertEqual(status, 1, result)
+
+    def test_accepts_prose_around_parenthesized_image_destination(self):
+        old = '![流程图](assets/flow(v2).png "旧标题")\n'
+        status, result = self.compare(old, '![退款流程](assets/flow(v2).png "新标题")\n')
+        self.assertEqual(status, 0, result)
+        status, result = self.compare(old, old.replace('flow(v2).png', 'flow(v2).jpg'))
+        self.assertEqual(status, 1, result)
+
+    def test_rejects_compact_quantities_and_two_component_versions(self):
+        for before, after in (('超时设为 250ms。', '超时设为 500ms。'),
+                              ('需要 v1.2。', '需要 v1.3。'),
+                              ('原来有 2 个示例，再说一遍是 2 个。', '原来有 2 个示例。')):
+            with self.subTest(before=before):
+                status, result = self.compare(before, after)
+                self.assertEqual(status, 1, result)
+
+    def test_rejects_changed_wrapping_link_and_multiline_image_reference(self):
+        for before, after in (
+            ('[![流程图](assets/flow.png)](guide.md)', '[![流程图](assets/flow.png)](missing.md)'),
+            ('![流程图][flow]\n\n[flow]:\n  assets/flow.png\n',
+             '![流程图][flow]\n\n[flow]:\n  assets/missing.png\n'),
+        ):
+            with self.subTest(before=before):
+                status, result = self.compare(before, after)
+                self.assertEqual(status, 1, result)
+
+    def test_rejects_image_broken_by_a_new_output_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'assets').mkdir()
+            (root / 'assets/flow.svg').write_text('<svg/>', encoding='utf-8')
+            (root / 'out').mkdir()
+            old, new = root / 'old.md', root / 'out/new.md'
+            for file in (old, new):
+                file.write_text('![流程图](assets/flow.svg)\n', encoding='utf-8')
+            status, result = run_tool(FIDELITY, old, new)
+            self.assertEqual(status, 1, result)
+
+
+if __name__ == '__main__':
+    unittest.main()
