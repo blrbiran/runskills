@@ -463,23 +463,39 @@ FENCE_RE = re.compile(r"^(\s*)(```|~~~)")
 INLINE_CODE_RE = re.compile(r"`[^`\n]*`")
 URL_RE = re.compile(r"https?://\S+")
 LINK_TARGET_RE = re.compile(r"\]\([^)\n]*\)")
-# Mask only the ! of a supported inline or resolved reference image.
-IMAGE_LABEL = r"\[((?:\\.|[^\]\[\\\n])*)\]"
-IMAGE_RE = re.compile(r"(?<!\\)!" + IMAGE_LABEL + r"(?:\(|" + IMAGE_LABEL + r")?")
-REFERENCE_DEF_RE = re.compile(r"(?m)^ {0,3}" + IMAGE_LABEL + r":[ \t]*(?:\n[ \t]*)?\S")
+# Image alt can contain nested brackets; a reference label cannot.
+REFERENCE_LABEL = re.compile(r"\[((?:\\.|[^\[\]\\\n])*)\]")
+REFERENCE_DEF_RE = re.compile(r"(?m)^ {0,3}" + REFERENCE_LABEL.pattern + r":[ \t]*(?:\n[ \t]*)?\S")
+IMAGE_SIGIL_RE = re.compile(r"(?<!\\)!\[")
+BRACKET_TOKEN = re.compile(r"\\[^\n]|[\[\]\n]")
 
 
 def mask_image_sigils(body: str) -> str:
     normalize = lambda label: " ".join(label.split()).casefold()
     refs = {normalize(label) for label in REFERENCE_DEF_RE.findall(body)}
-
-    def replace(match):
-        alt, ref = match.groups()
-        if match[0].endswith("(") or normalize(ref or alt) in refs:
-            return " " + match[0][1:]
-        return match[0]
-
-    return IMAGE_RE.sub(replace, body)
+    chars = list(body)
+    for match in IMAGE_SIGIL_RE.finditer(body):
+        start = match.end()
+        depth = 1
+        for token in BRACKET_TOKEN.finditer(body, start):
+            if token[0] == "\n":
+                break
+            if token[0] == "[":
+                depth += 1
+            elif token[0] == "]":
+                depth -= 1
+            if depth:
+                continue
+            end = token.end()
+            alt = body[start:token.start()]
+            label = REFERENCE_LABEL.match(body, end)
+            shortcut = REFERENCE_LABEL.fullmatch(body[start - 1:end])
+            reference = ((label[1] or (alt if shortcut else "")) if label else
+                         (alt if shortcut and body[end:end + 1] != "[" else ""))
+            if body[end:end + 1] == "(" or normalize(reference) in refs:
+                chars[match.start()] = " "
+            break
+    return "".join(chars)
 
 
 def _blank(m: re.Match) -> str:

@@ -38,6 +38,20 @@ class DeslopScanTests(unittest.TestCase):
             self.assertEqual(status, 0)
             self.assertEqual(result[0]['density']['exclaim']['count'], 3)
 
+    def test_nested_brackets_in_image_label_keep_only_prose_punctuation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            article = Path(tmp) / 'article.md'
+            for text, count in (
+                ('![退款流程 [补充 [详情]]](flow.png)', 0),
+                ('![退款流程 [补充！]](flow.png)', 1),
+                ('![退款流程 [补充]][flow]\n\n[flow]: flow.png', 0),
+                ('![退款流程 [补充]]\n\n[退款流程 [补充]]: flow.png', 1),
+            ):
+                with self.subTest(text=text):
+                    article.write_text(text + '\n', encoding='utf-8')
+                    _, result = run_tool(SCAN, article)
+                    self.assertEqual(result[0]['density']['exclaim']['count'], count)
+
     def test_counts_only_unresolved_reference_image_sigils(self):
         with tempfile.TemporaryDirectory() as tmp:
             article = Path(tmp) / 'article.md'
@@ -83,6 +97,30 @@ class VoiceFidelityTests(unittest.TestCase):
                 status, result = self.compare(self.BASE, self.BASE.replace(old, new))
                 self.assertEqual(status, 1, result)
                 self.assertFalse(result['passed'])
+
+    def test_command_edit_is_detected_when_the_closing_fence_is_longer(self):
+        old = '```sh\nexample --dry-run\n````\n\n查看结果。\n'
+        status, result = self.compare(old, old.replace('查看结果。', '再看一下结果。'))
+        self.assertEqual(status, 0, result)
+        status, result = self.compare(old, old.replace('--dry-run', '--apply'))
+        self.assertEqual(status, 1, result)
+
+    def test_close_fence_needs_valid_indentation_and_trailing_whitespace(self):
+        for fake_close in ('    ````', '```` '):
+            with self.subTest(fake_close=fake_close):
+                old = f'```sh\n{fake_close}\nexample --dry-run\n```\n'
+                status, result = self.compare(old, old.replace('--dry-run', '--apply'))
+                self.assertEqual(status, 1, result)
+
+    def test_crlf_reference_next_to_fence_is_checked(self):
+        old = '![流程][flow]\r\n[flow]: original.png\r\n```sh\r\necho ok\r\n```'
+        status, result = self.compare(old, old.replace('original.png', 'replacement.png'))
+        self.assertEqual(status, 1, result)
+
+    def test_unclosed_fence_still_protects_command_content(self):
+        old = '~~~~sh\nexample --dry-run\n~~~\n'
+        status, result = self.compare(old, old.replace('--dry-run', '--apply'))
+        self.assertEqual(status, 1, result)
 
     def test_accepts_prose_alt_text_and_section_number_changes(self):
         for old, new in (

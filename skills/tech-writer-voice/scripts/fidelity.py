@@ -22,7 +22,7 @@ import sys
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-FENCE_RE = re.compile(r"^(\s*)(```+|~~~+)")
+FENCE_RE = re.compile(r"^([ \t]*)(`{3,}|~{3,})(.*)$")
 INLINE_CODE_RE = re.compile(r"(?<!`)(`+)(?!`)([^\n]+?)(?<!`)\1(?!`)")
 URL_RE = re.compile(r"https?://[^\s)\]<>，。；、！？：]+")
 NUM_RE = re.compile(
@@ -43,38 +43,33 @@ REFERENCE_DEF = re.compile(r"(?m)^ {0,3}" + LABEL + r":[ \t]*(?:\n[ \t]*)?" + DE
 REFERENCE_USE = re.compile(r"(?<!\\)(!?)" + LABEL + r"(?:" + LABEL + r")?(?!\()")
 
 
-def code_blocks(text: str) -> list:
-    """按出现顺序返回围栏代码块内容（不含围栏行本身）。"""
-    out, cur, in_fence, marker = [], [], False, ""
-    for line in text.split("\n"):
-        m = FENCE_RE.match(line)
-        if m:
-            if not in_fence:
-                in_fence, marker, cur = True, m.group(2), []
-                continue
-            if m.group(2) == marker:
-                in_fence = False
-                out.append("\n".join(cur))
-                continue
-        if in_fence:
-            cur.append(line)
-    return out
-
-
-def strip_code(text: str) -> str:
-    """去掉围栏代码块，留下散文（用来采集散文里的行内 code）。"""
-    out, in_fence, marker = [], False, ""
-    for line in text.split("\n"):
-        m = FENCE_RE.match(line)
-        if m:
-            if not in_fence:
-                in_fence, marker = True, m.group(2)
-            elif m.group(2) == marker:
-                in_fence = False
-            continue
-        if not in_fence:
-            out.append(line)
-    return "\n".join(out)
+def split_fenced_code(text: str) -> tuple[list[str], str]:
+    """Apply the same fence boundaries to code extraction and prose masking."""
+    blocks, prose, current = [], [], []
+    marker = ""
+    max_indent = 3
+    for raw_line in text.split("\n"):
+        line = raw_line.removesuffix("\r")
+        match = FENCE_RE.match(line)
+        if marker:
+            if match:
+                indent, run, suffix = match.groups()
+                if (run.startswith(marker) and not suffix.strip(" \t")
+                        and len(indent.expandtabs(4)) <= max_indent):
+                    blocks.append("\n".join(current))
+                    marker = ""
+                    continue
+            current.append(raw_line)
+        elif match and (match[2][0] == "~" or "`" not in match[3]):
+            marker, current = match[2], []
+            # Preserve fences in indented/list content, but don't treat an
+            # indented code line in a top-level fence as its closing delimiter.
+            max_indent = max(3, len(match[1].expandtabs(4)))
+        else:
+            prose.append(line)
+    if marker:
+        blocks.append("\n".join(current))
+    return blocks, "\n".join(prose)
 
 
 def markdown_targets(prose: str) -> tuple[Counter, str]:
@@ -129,7 +124,8 @@ def check(old_path: str, new_path: str) -> tuple:
         results.append({"check": name, "passed": ok, "detail": detail})
 
     # 1. 代码块逐字节
-    bo, bn = code_blocks(old), code_blocks(new)
+    bo, old_prose = split_fenced_code(old)
+    bn, new_prose = split_fenced_code(new)
     if len(bo) != len(bn):
         add("代码块数量", False, f"{len(bo)} → {len(bn)}，块被增删了")
     else:
@@ -145,7 +141,6 @@ def check(old_path: str, new_path: str) -> tuple:
         add(name, not (lost or gained), detail or "一致")
 
     # Compare opaque tokens in both directions. Surrounding prose may be reordered.
-    old_prose, new_prose = (strip_code(t.replace("\r\n", "\n")) for t in (old, new))
     compare("行内代码", *(Counter(m[2] for m in INLINE_CODE_RE.finditer(t))
                         for t in (old_prose, new_prose)))
     old_links, old_text = markdown_targets(INLINE_CODE_RE.sub(" ", old_prose))
