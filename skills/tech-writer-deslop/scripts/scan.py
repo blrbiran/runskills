@@ -10,6 +10,7 @@
     python3 scan.py FILE --json            机器读的 JSON
     python3 scan.py FILE --only red        只看红线级
     python3 scan.py FILE --max-per-rule 5  每条规则最多列几处（默认 8）
+    python3 scan.py figures.html           说明图的 HTML 源也能扫，行号指回图源
 """
 
 from __future__ import annotations
@@ -20,6 +21,9 @@ import re
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import figure_text  # noqa: E402  同目录模块：图源 HTML → 可扫描文本
 
 
 # --------------------------------------------------------------------------
@@ -813,8 +817,11 @@ def main(argv=None) -> int:
         if not p.is_file():
             print(f"跳过（不是文件）：{raw}", file=sys.stderr)
             continue
-        text = p.read_text(encoding="utf-8", errors="replace")
-        reports.append(scan_text(text, str(p)))
+        text, line_map = figure_text.load(p)
+        report = scan_text(text, str(p))
+        for hit in report.hits:
+            hit.line = figure_text.remap(hit.line, line_map)
+        reports.append(report)
 
     if args.json:
         print(json.dumps([to_dict(r) for r in reports], ensure_ascii=False, indent=2))

@@ -16,6 +16,8 @@
     python3 voice.py FILE --max-per-rule 5   每条规则最多列几处（默认 8）
     python3 voice.py OLD NEW --diff          改前改后对账，看指标降了没有
     python3 voice.py FILE --deslop           顺带跑一次 deslop 的密度回归
+    python3 voice.py figures.html            说明图的 HTML 源也能扫，行号指回图源
+                                             （投影逻辑在 deslop 的 figure_text.py）
 
 掩码逻辑（代码块 / 行内代码 / URL / frontmatter 一律不扫）沿用
 tech-writer-deslop/scripts/scan.py 的实现，保持行号可跳转。
@@ -265,31 +267,36 @@ SENT_SPLIT_RE = re.compile(r"[。！？；\n]")
 PERSON_RE = re.compile(r"[你我]|咱们|我们|你们")
 
 
-def paragraphs(masked: str) -> list:
-    """按空行切段，丢掉标题/表格/代码行。返回 [(起始行号, 文本)]。"""
+def paragraphs(masked: str, per_line: bool = False) -> list:
+    """按空行切段，丢掉标题/表格/代码行。返回 [(起始行号, 文本)]。
+
+    per_line：图源投影里每行是卡片上独立的一句话，句子按行切；
+    Markdown 的段内换行只是排版，照旧拼成一段再按标点切。
+    """
+    joiner = "\n" if per_line else " "
     out, cur, start = [], [], 0
     for i, line in enumerate(masked.split("\n"), 1):
         if is_structural(line):
             if cur:
-                out.append((start, " ".join(cur)))
+                out.append((start, joiner.join(cur)))
                 cur = []
             continue
         if not cur:
             start = i
         cur.append(line.strip())
     if cur:
-        out.append((start, " ".join(cur)))
+        out.append((start, joiner.join(cur)))
     return [(s, t) for s, t in out if len(CJK_RE.findall(t)) >= 10]
 
 
-def compute_density(masked: str, units: int) -> dict:
-    paras = paragraphs(masked)
+def compute_density(masked: str, units: int, per_line: bool = False) -> dict:
+    paras = paragraphs(masked, per_line)
     per_k = lambda n: (n / units * 1000) if units else 0.0
 
     impersonal = sum(1 for _, t in paras if not PERSON_RE.search(t))
     para_ratio = (impersonal / len(paras) * 100) if paras else 0.0
 
-    sents = [s for s in SENT_SPLIT_RE.split(" ".join(t for _, t in paras))
+    sents = [s for s in SENT_SPLIT_RE.split(("\n" if per_line else " ").join(t for _, t in paras))
              if len(CJK_RE.findall(s)) >= 4]
     longs = sum(1 for s in sents if len(CJK_RE.findall(s)) > 30)
     long_ratio = (longs / len(sents) * 100) if sents else 0.0
@@ -308,7 +315,7 @@ def compute_density(masked: str, units: int) -> dict:
 # 扫描
 # --------------------------------------------------------------------------
 
-def scan_text(text: str, path: str) -> Report:
+def scan_text(text: str, path: str, per_line: bool = False) -> Report:
     masked = mask_noncontent(text)
     units = len(CJK_RE.findall(masked))
     rep = Report(path=path, body_units=units)
@@ -337,7 +344,7 @@ def scan_text(text: str, path: str) -> Report:
             snip = raw[max(0, col - 12): col + len(m.group(0)) + 20].strip()
             rep.hits.append(Hit(rule=rule, line=ln, snippet=snip))
 
-    rep.density = compute_density(masked, units)
+    rep.density = compute_density(masked, units, per_line)
     total = len(rep.hits)
     rep.density["formal_hits"] = (
         (total / units * 1000) if units else 0.0, total, units)
@@ -448,6 +455,33 @@ def find_deslop(explicit: str | None) -> Path | None:
     return None
 
 
+def figure_text_module(explicit: str | None = None):
+    """图源 HTML 的投影逻辑只在 deslop 里写一份，这里按 deslop 的位置加载。"""
+    import importlib.util
+
+    scan_py = find_deslop(explicit)
+    if not scan_py:
+        return None
+    spec = importlib.util.spec_from_file_location(
+        "figure_text", scan_py.parent / "figure_text.py")
+    if not spec or not spec.loader:
+        return None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def read_source(path: str):
+    """返回 (text, line_map, per_line)。HTML 图源需要 deslop 在场。"""
+    if Path(path).suffix.lower() in {".html", ".htm"}:
+        ft = figure_text_module()
+        if ft is None:
+            raise OSError("扫图源 HTML 需要 tech-writer-deslop/scripts/figure_text.py，没找到")
+        text, line_map = ft.load(path)
+        return text, line_map, True
+    return Path(path).read_text(encoding="utf-8"), None, False
+
+
 def run_deslop(scan_py: Path, files: list) -> str:
     L = ["", "=" * 72, "【deslop 密度回归】口语化最容易顶上去的是破折号和加粗", "=" * 72]
     for f in files:
@@ -491,11 +525,15 @@ def main(argv=None) -> int:
     reports = []
     for f in args.files:
         try:
-            text = Path(f).read_text(encoding="utf-8")
+            text, line_map, per_line = read_source(f)
         except OSError as e:
             print(f"读不了 {f}: {e}", file=sys.stderr)
             return 0
-        reports.append(scan_text(text, f))
+        rep = scan_text(text, f, per_line)
+        if line_map:
+            for hit in rep.hits:
+                hit.line = line_map[hit.line - 1]
+        reports.append(rep)
 
     if args.diff:
         if len(reports) != 2:

@@ -8,6 +8,10 @@
 用法：
     python3 fidelity.py 改前.md 改后.md
     python3 fidelity.py 改前.md 改后.md --json
+    python3 fidelity.py 改前.html 改后.html      说明图的 HTML 源：比对命令和数字
+
+改过的图按约定另存成带新版本号的文件名（tech-writer 的 references/visuals.md）。
+正文里只差版本号的图片引用（`-v14-` → `-v15-`）算换版，新图存在就不算改坏。
 
 退出码：全 PASS 返回 0，有 FAIL 返回 1（可以挂进 CI 或 pre-commit）。
 """
@@ -41,6 +45,7 @@ TITLE = r"(?:[ \t]+(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\)))?[ \t]*"
 INLINE_LINK = re.compile(r"(?<!\\)(!?)" + LABEL + r"\([ \t]*" + DESTINATION + TITLE + r"\)")
 REFERENCE_DEF = re.compile(r"(?m)^ {0,3}" + LABEL + r":[ \t]*(?:\n[ \t]*)?" + DESTINATION + TITLE + r"$")
 REFERENCE_USE = re.compile(r"(?<!\\)(!?)" + LABEL + r"(?:" + LABEL + r")?(?!\()")
+VERSION_TOKEN = re.compile(r"(?<![A-Za-z0-9])v[0-9]+(?![A-Za-z0-9])")
 
 
 def split_fenced_code(text: str) -> tuple[list[str], str]:
@@ -114,10 +119,47 @@ def relative_image(directory: Path, target: str) -> Path | None:
     return directory / path
 
 
+def version_swaps(old_links: Counter, new_links: Counter, new_dir: Path) -> tuple:
+    """把只差版本号的图片引用配对，从两边的计数里拿掉。
+
+    返回 (换版列表, 新图找不到的列表)。没有版本号的图片不参与配对：
+    换成一张名字完全不同的图，仍然要作者看过才算数。
+    """
+    swaps, missing = [], []
+    for kind, old_target in sorted((old_links - new_links).elements()):
+        if kind != "图片" or not VERSION_TOKEN.search(old_target):
+            continue
+        key = VERSION_TOKEN.sub("v#", old_target)
+        match = next((t for k, t in sorted((new_links - old_links).elements())
+                      if k == kind and t != old_target
+                      and VERSION_TOKEN.sub("v#", t) == key), None)
+        if match is None:
+            continue
+        old_links[kind, old_target] -= 1
+        new_links[kind, match] -= 1
+        swaps.append(f"{old_target} → {match}")
+        image = relative_image(new_dir, match)
+        if image and not image.is_file():
+            missing.append(match)
+    return swaps, missing
+
+
+def read_source(path: Path) -> str:
+    """Markdown 原样读；说明图的 HTML 源先投影成文本，<code> 变成行内代码。"""
+    if path.suffix.lower() in {".html", ".htm"}:
+        from voice import figure_text_module
+
+        ft = figure_text_module()
+        if ft is None:
+            raise OSError("比对图源 HTML 需要 tech-writer-deslop/scripts/figure_text.py，没找到")
+        return ft.load(path)[0]
+    return path.read_bytes().decode("utf-8")
+
+
 def check(old_path: str, new_path: str) -> tuple:
     old_file, new_file = Path(old_path), Path(new_path)
-    old = old_file.read_bytes().decode("utf-8")
-    new = new_file.read_bytes().decode("utf-8")
+    old = read_source(old_file)
+    new = read_source(new_file)
     results = []
 
     def add(name, ok, detail=""):
@@ -145,7 +187,13 @@ def check(old_path: str, new_path: str) -> tuple:
                         for t in (old_prose, new_prose)))
     old_links, old_text = markdown_targets(INLINE_CODE_RE.sub(" ", old_prose))
     new_links, new_text = markdown_targets(INLINE_CODE_RE.sub(" ", new_prose))
-    compare("Markdown 链接与图片目标", old_links, new_links)
+    swaps, missing = version_swaps(old_links, new_links, new_file.parent)
+    if swaps:
+        detail = "；".join(swaps)
+        if missing:
+            detail += f"；新图找不到：{missing}"
+        add("图片换成新版本", not missing, detail)
+    compare("Markdown 链接与图片目标", +old_links, +new_links)
     compare("正文 URL", *(Counter(URL_RE.findall(t)) for t in (old_text, new_text)))
     compare("数字、百分比、版本与日期", *(
         Counter(NUM_RE.findall(NUMBERING_RE.sub("", URL_RE.sub(" ", t))))
