@@ -137,5 +137,90 @@ class HuggingFaceTests(unittest.TestCase):
         self.assertEqual(rows[0]['url'], 'https://huggingface.co/papers/2612.22573')
         self.assertEqual(rows[0]['arxiv'], 'https://arxiv.org/abs/2612.22573')
 
+
+GRADED_REPORT = """# 调研
+
+## 要回答的问题
+- 这里是问题，不是结论，不用分级
+
+## 结论
+- 〔算〕点赞率 1.5%，由 `metrics.md` 里的 5/340 算出
+- 〔查·高〕Gemini 3 发布 —— [Google，《Gemini 3》，2026-12-18](https://blog.google/x)
+- 〔判〕起号期搜索流量比推荐更值得抓
+- 〔告〕小绿书主要靠推荐流分发（作者）
+- 〔查·中·观点〕HN 上有作者认为拦截预训练研究是倒退 —— [HN 讨论](https://news.ycombinator.com/item?id=1)
+- 〔告·观点〕一位读者说土豆姐的背景介绍太多
+- 〔算·主观〕AI 相关帖子占 40%，`hn_top.py` 统计；主观步骤：哪些算 AI 相关由关键词表决定
+- **P0**〔判〕包装优先
+  - 子条目沿用上一级的分级
+
+```
+- 代码块里的列表不算结论
+```
+
+| 表格 | 是数据 |
+|---|---|
+| - 不检查 | x |
+
+## 还没核实的
+- 某个二手数字，本来就在这一节留痕
+"""
+
+
+class ClaimGradingTests(unittest.TestCase):
+    def grade(self, text, *args):
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Path(tmp) / 'report.md'
+            f.write_text(text, encoding='utf-8')
+            return run('claims.py', f, '--json', *args)
+
+    def test_counts_each_grade(self):
+        p = self.grade(GRADED_REPORT)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        out = json.loads(p.stdout)
+        self.assertEqual(out['counts'], {'算': 2, '查': 2, '告': 2, '判': 2})
+        self.assertEqual(out['confidence'], {'高': 1, '中': 1, '低': 0})
+        # Facts can be quoted directly; others' opinions need attribution; ours are flagged as ours.
+        self.assertEqual(out['nature'], {'事实': 3, '别人的观点': 2, '含主观步骤的计算': 1, '我们的判断': 2})
+        self.assertEqual(out['problems'], [])
+
+    def test_untagged_claim_fails(self):
+        # The reader must always be able to tell a measured fact from an opinion.
+        p = self.grade('## 结论\n- B 站的标题更好\n')
+        self.assertEqual(p.returncode, 1)
+        self.assertIn('没有分级', json.loads(p.stdout)['problems'][0]['reason'])
+
+    def test_looked_up_claim_needs_confidence_and_link(self):
+        p = self.grade('## 结论\n- 〔查〕小绿书走推荐流\n- 〔查·中〕YouTube 章节至少 3 段\n')
+        reasons = [x['reason'] for x in json.loads(p.stdout)['problems']]
+        self.assertEqual(p.returncode, 1)
+        self.assertIn('缺置信度', reasons[0])
+        # Anything looked up carries a question mark until a reader can open the source.
+        self.assertIn('缺出处链接', reasons[1])
+
+    def test_computed_claim_must_name_how_to_reproduce(self):
+        p = self.grade('## 结论\n- 〔算〕转发率 20%\n')
+        self.assertEqual(p.returncode, 1)
+        self.assertIn('复现', json.loads(p.stdout)['problems'][0]['reason'])
+
+    def test_opinion_must_say_whose(self):
+        # An unattributed opinion gets quoted later as if it were fact.
+        p = self.grade('## 结论\n- 〔查·高·观点〕拦截预训练研究是倒退 —— [帖子](https://x.y)\n')
+        self.assertEqual(p.returncode, 1)
+        self.assertIn('谁的观点', json.loads(p.stdout)['problems'][0]['reason'])
+
+    def test_subjective_computation_must_name_the_step(self):
+        p = self.grade('## 结论\n- 〔算·主观〕热度指数 87，`score.py` 算出\n')
+        self.assertEqual(p.returncode, 1)
+        self.assertIn('主观步骤', json.loads(p.stdout)['problems'][0]['reason'])
+
+    def test_text_output_lists_line_numbers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Path(tmp) / 'report.md'
+            f.write_text('## 结论\n\n- 没分级\n', encoding='utf-8')
+            p = run('claims.py', f)
+        self.assertEqual(p.returncode, 1)
+        self.assertIn('L3', p.stdout)
+
 if __name__ == '__main__':
     unittest.main()
