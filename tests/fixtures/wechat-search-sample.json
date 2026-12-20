@@ -1,0 +1,15 @@
+{"results": [
+ {"url": "https://mp.weixin.qq.com/s/ai4pEyQG7u5GVCLvglqi1g", "title": "AI 写的代码，还要人逐行读着评审？Claude Code 团队：我们早就不这么干了！", "publish_date": "2026-10-17",
+  "excerpts": ["# AI 写的代码，还要人逐行读着评审？Claude Code 团队：我们早就不这么干了！\n\nOriginal 倔强青铜三 倔强青铜三 _Oct 17, 2026, 11:36 PM_\n\n> 原文链接：https://claude.dev/blog/solving-code-review-at-anthropic/"]},
+ {"url": "https://mp.weixin.qq.com/s/Q16hxNPcPwn6yu2XG83uaw", "title": "AI 写了 90% 的代码，我们怎么敢合并？Claude Code 团队的”验证”实战手册", "publish_date": "2026-11-17",
+  "excerpts": ["# AI 写了 90% 的代码，我们怎么敢合并？\n\n原创 零度AI 无糖AI _2026年11月17日 12:00_\n\n> 本文是对 Addy Osmani 的中文整理补充。"]},
+ {"url": "https://mp.weixin.qq.com/s/vZ1wYVptJNad2OZKEUOcqw", "title": "一个人用AI像开挂，团队协作就打架？问题不在工具，在组织", "publish_date": "2026-10-28",
+  "excerpts": ["# 一个人用AI像开挂，团队协作就打架？\n\nOriginal 王晓波 腾讯云开发者 _Oct 28, 2026, 8:45 PM_\n\n关注腾讯云开发者"]},
+ {"url": "https://mp.weixin.qq.com/s/ZxY4wf_pr7ObBrzAa4wWgw", "title": "Claude Code 团队内部 Code Review 最佳实践分享", "publish_date": "2026-10-17",
+  "excerpts": ["# Claude Code 团队内部 Code Review 最佳实践分享\n\nOriginal 麦奇派 麦奇派 _Oct 17, 2026, 8:58 PM_\n\nClaude Code 大约 90% 的代码是 Claude 自己写的。"]},
+ {"url": "https://www.36kr.com/p/4060672855757954", "title": "九成代码AI写，谁来审？Claude Code亮出6道关卡！-36氪", "publish_date": "2026-12-18",
+  "excerpts": ["# 九成代码AI写，谁来审？\n\n编辑：元宇\n\n本文来自微信公众号 [“新智元”（ID：AI_era）](https://mp.weixin.qq.com/s?__biz=MzI3MTA0MTk1MA==&mid=2652741088&idx=2) ，作者：ASI启示录，36氪经授权发布。"]},
+ {"url": "https://mp.weixin.qq.com/s/vCpu2Q5zvqV2TAj6LswuIw", "title": "Weixin Official Accounts Platform", "publish_date": null,
+  "excerpts": ["# 拆解顶级vibe coding方法论，收获拉满了\n\n这组流程图，拆解的是 Anthropic 发布的官方博客。"]},
+ {"url": "https://mp.weixin.qq.com/s/ZxY4wf_pr7ObBrzAa4wWgw?scene=1&from=timeline", "title": "Claude Code 团队内部 Code Review 最佳实践分享", "query": "Claude Code code review"}
+]}
