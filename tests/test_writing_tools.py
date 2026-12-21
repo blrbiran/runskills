@@ -70,6 +70,20 @@ class DeslopScanTests(unittest.TestCase):
 
 
 class VoiceRegisterTests(unittest.TestCase):
+    def test_html_personal_address_is_advisory_by_default(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            figure = Path(tmp) / 'card.html'
+            figure.write_text('<p>不满足关闭条件的工单留在原列表。</p>\n'
+                              '<p>本文记录各个操作入口如何报告错误以及错误发生时需要保留哪些状态以便检查。</p>\n',
+                              encoding='utf-8')
+            _, reports = run_tool(VOICE, figure)
+            density = reports[0]['density']
+            address = density['impersonal_para_ratio']
+            self.assertEqual(address['value'], 100)
+            self.assertTrue(address['advisory'])
+            self.assertFalse(address['over'])
+            self.assertTrue(density['long_sentence_ratio']['over'])
+
     def test_formal_register_keeps_the_measurement_but_not_the_personal_address_target(self):
         with tempfile.TemporaryDirectory() as tmp:
             article = Path(tmp) / 'article.md'
