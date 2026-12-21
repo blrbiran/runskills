@@ -8,6 +8,7 @@ import unittest
 
 SKILLS = Path(__file__).resolve().parents[1] / 'skills'
 SCAN = SKILLS / 'tech-writer-deslop/scripts/scan.py'
+VOICE = SKILLS / 'tech-writer-voice/scripts/voice.py'
 FIDELITY = SKILLS / 'tech-writer-voice/scripts/fidelity.py'
 
 
@@ -66,6 +67,33 @@ class DeslopScanTests(unittest.TestCase):
                     article.write_text(text, encoding='utf-8')
                     _, result = run_tool(SCAN, article)
                     self.assertEqual(result[0]['density']['exclaim']['count'], count)
+
+
+class VoiceRegisterTests(unittest.TestCase):
+    def test_formal_register_keeps_the_measurement_but_not_the_personal_address_target(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            article = Path(tmp) / 'article.md'
+            article.write_text('不满足关闭条件的工单留在原列表。\n\n'
+                               '本文记录各个操作入口如何报告错误以及错误发生时需要保留哪些状态以便检查。\n',
+                               encoding='utf-8')
+            _, normal = run_tool(VOICE, article)
+            _, formal = run_tool(VOICE, article, '--register', 'formal')
+            normal, formal = normal[0], formal[0]
+            key = 'impersonal_para_ratio'
+            self.assertTrue(normal['density'][key]['over'])
+            self.assertFalse(formal['density'][key]['over'])
+            self.assertTrue(formal['density'][key]['advisory'])
+            self.assertEqual(formal['density'][key]['value'], normal['density'][key]['value'])
+            self.assertTrue(formal['density']['long_sentence_ratio']['over'])
+            self.assertEqual(formal['hits'], normal['hits'])
+            for opts in ([], [str(article), '--diff']):
+                with self.subTest(opts=opts):
+                    result = subprocess.run([sys.executable, str(VOICE), str(article), *opts,
+                                             '--register', 'formal'], capture_output=True, text=True, check=True)
+                    row = next(line for line in result.stdout.splitlines() if '无人称段落' in line)
+                    self.assertIn('仅参考', row)
+                    self.assertNotIn('⚠', row)
+                    self.assertNotIn('兹说明', result.stdout)
 
 
 class VoiceFidelityTests(unittest.TestCase):

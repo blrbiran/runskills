@@ -61,6 +61,13 @@ class Report:
     body_units: int
     hits: list = field(default_factory=list)
     density: dict = field(default_factory=dict)
+    register: str = "conversational"
+
+    def advisory(self, key: str) -> bool:
+        return self.register == "formal" and key == "impersonal_para_ratio"
+
+    def over(self, key: str) -> bool:
+        return not self.advisory(key) and self.density[key][0] > DENSITY_LIMITS[key][0]
 
 
 # --------------------------------------------------------------------------
@@ -315,10 +322,10 @@ def compute_density(masked: str, units: int, per_line: bool = False) -> dict:
 # 扫描
 # --------------------------------------------------------------------------
 
-def scan_text(text: str, path: str, per_line: bool = False) -> Report:
+def scan_text(text: str, path: str, per_line: bool = False, register: str = "conversational") -> Report:
     masked = mask_noncontent(text)
     units = len(CJK_RE.findall(masked))
-    rep = Report(path=path, body_units=units)
+    rep = Report(path=path, body_units=units, register=register)
 
     lines = masked.split("\n")
     offsets, pos = [], 0
@@ -365,10 +372,11 @@ def render(rep: Report, max_per_rule: int = 8) -> str:
     L.append("\n【语体指标】")
     for key, (limit, name, unit, why) in DENSITY_LIMITS.items():
         val, n, tot = rep.density[key]
-        flag = "⚠ 偏高" if val > limit else "ok"
+        flag = "⚠ 偏高" if rep.over(key) else "ok"
+        status = "仅参考（正式语域）" if rep.advisory(key) else f"上限 {limit:<6}{flag}"
         detail = f"{n}/{tot}" if unit == "%" else f"{n} 处"
-        L.append(f"  {name:<16}{detail:>12}{val:>8.1f}{unit:<6}上限 {limit:<6}{flag}")
-    over = [k for k in DENSITY_LIMITS if rep.density[k][0] > DENSITY_LIMITS[k][0]]
+        L.append(f"  {name:<16}{detail:>12}{val:>8.1f}{unit:<6}{status}")
+    over = [k for k in DENSITY_LIMITS if rep.over(k)]
     for key in over:
         L.append(f"\n  ⚠ {DENSITY_LIMITS[key][1]}：{DENSITY_LIMITS[key][3]}")
 
@@ -399,8 +407,8 @@ def to_dict(rep: Report) -> dict:
         "path": rep.path,
         "body_units": rep.body_units,
         "density": {k: {"value": round(v[0], 2), "count": v[1], "total": v[2],
-                        "limit": DENSITY_LIMITS[k][0],
-                        "over": v[0] > DENSITY_LIMITS[k][0]}
+                        "limit": DENSITY_LIMITS[k][0], "over": rep.over(k),
+                        **({"advisory": True} if rep.advisory(k) else {})}
                     for k, v in rep.density.items()},
         "summary": {"total_hits": len(rep.hits),
                     "by_rule": {rid: sum(1 for h in rep.hits if h.rule.id == rid)
@@ -417,8 +425,9 @@ def render_diff(old: Report, new: Report) -> str:
     for key, (limit, name, unit, _) in DENSITY_LIMITS.items():
         o, n = old.density[key][0], new.density[key][0]
         arrow = "↓" if n < o else ("↑" if n > o else "=")
-        warn = "  ⚠ 仍超标" if n > limit else ("  ⚠ 改后才超标" if o <= limit < n else "")
-        L.append(f"  {name:<18}{o:>10.1f}{n:>10.1f}{arrow + f'{n - o:+.1f}':>10}   {limit}{warn}")
+        warn = "  ⚠ 仍超标" if new.over(key) else ""
+        status = "仅参考（正式语域）" if new.advisory(key) else f"{limit}{warn}"
+        L.append(f"  {name:<18}{o:>10.1f}{n:>10.1f}{arrow + f'{n - o:+.1f}':>10}   {status}")
     L.append(f"\n  {'命中总数':<18}{len(old.hits):>10}{len(new.hits):>10}"
              f"{len(new.hits) - len(old.hits):>+10}")
     rules_o = {r.id: sum(1 for h in old.hits if h.rule.id == r.id) for r in RULES}
@@ -515,6 +524,8 @@ def main(argv=None) -> int:
         description="语体扫描：找中文技术文稿里「不像人说话」的地方")
     ap.add_argument("files", nargs="+")
     ap.add_argument("--json", action="store_true", help="输出 JSON")
+    ap.add_argument("--register", choices=("conversational", "formal"), default="conversational",
+                    help="正式语域只报告无人称段落比例，不把它当成整改目标")
     ap.add_argument("--max-per-rule", type=int, default=8)
     ap.add_argument("--diff", action="store_true",
                     help="两个文件对账：voice.py OLD NEW --diff")
@@ -529,7 +540,7 @@ def main(argv=None) -> int:
         except OSError as e:
             print(f"读不了 {f}: {e}", file=sys.stderr)
             return 0
-        rep = scan_text(text, f, per_line)
+        rep = scan_text(text, f, per_line, args.register)
         if line_map:
             for hit in rep.hits:
                 hit.line = line_map[hit.line - 1]
