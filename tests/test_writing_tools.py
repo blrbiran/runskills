@@ -140,6 +140,18 @@ class VoiceFidelityTests(unittest.TestCase):
                 self.assertEqual(status, 1, result)
                 self.assertFalse(result['passed'])
 
+    def test_accepts_repeating_a_known_token_but_not_a_new_or_swapped_one(self):
+        old = '`/sharpen` 改了 5 处，共 6 版。\n'
+        for new, expected in (
+            ('`/sharpen` 改了 5 处，共 6 版。第 6 版又用了 `/sharpen`。\n', 0),
+            ('`/sharpen` 改了 6 处，共 6 版。\n', 1),
+            ('`/sharpen` 改了 5 处，共 6 版，花了 7 天。\n', 1),
+            ('`/sharpen` 改了 5 处，共 6 版，再跑 `/reframe`。\n', 1),
+        ):
+            with self.subTest(new=new):
+                status, result = self.compare(old, new)
+                self.assertEqual(status, expected, result)
+
     def test_command_edit_is_detected_when_the_closing_fence_is_longer(self):
         old = '```sh\nexample --dry-run\n````\n\n查看结果。\n'
         status, result = self.compare(old, old.replace('查看结果。', '再看一下结果。'))

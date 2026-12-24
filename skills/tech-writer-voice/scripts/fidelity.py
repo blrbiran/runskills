@@ -176,15 +176,20 @@ def check(old_path: str, new_path: str) -> tuple:
             not bad,
             f"{len(bn)} 块全部一致" if not bad else f"第 {bad} 块被改动")
 
-    def compare(name, before, after):
+    def compare(name, before, after, repeats_ok=False):
         lost, gained = before - after, after - before
+        # 口语化常把原文已有的命令或数字再提一次，没有丢失就不算改坏；
+        # 有丢失时照旧全部报出，「5 改成 6」不会因为别处有 6 而漏掉。
+        if repeats_ok and gained and not lost and all(before[k] for k in gained):
+            add(name, True, f"一致，另外重复提到：{sorted(gained)}")
+            return
         detail = "；".join(f"{direction}：{sorted(values.elements())}"
                           for direction, values in (("丢失", lost), ("新增", gained)) if values)
         add(name, not (lost or gained), detail or "一致")
 
     # Compare opaque tokens in both directions. Surrounding prose may be reordered.
     compare("行内代码", *(Counter(m[2] for m in INLINE_CODE_RE.finditer(t))
-                        for t in (old_prose, new_prose)))
+                        for t in (old_prose, new_prose)), repeats_ok=True)
     old_links, old_text = markdown_targets(INLINE_CODE_RE.sub(" ", old_prose))
     new_links, new_text = markdown_targets(INLINE_CODE_RE.sub(" ", new_prose))
     swaps, missing = version_swaps(old_links, new_links, new_file.parent)
@@ -198,7 +203,7 @@ def check(old_path: str, new_path: str) -> tuple:
     compare("数字、百分比、版本与日期", *(
         Counter(NUM_RE.findall(NUMBERING_RE.sub("", URL_RE.sub(" ", t))))
         for t in (old_text, new_text)
-    ))
+    ), repeats_ok=True)
 
     # A same-spelled relative URL can break solely because the output moved.
     broken = []
