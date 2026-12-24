@@ -1,7 +1,7 @@
 ---
 name: tech-writer
 description: |
-  Write or rewrite explanatory technical documents and articles for a specific target audience — especially first-time / beginner readers — in a clear, guiding "讲解体" (explanatory prose) style rather than terse notes. Use this skill whenever the user wants to 写文章 / 写技术文档 / 整理成文档 / 写博客 / 科普 / 讲清楚一个概念, or asks to 润色 / 改写 / 重构 an article for readability, or to 把讨论/资料总结成一篇文档. Also trigger when the user complains a document is 太简略 / 太啰嗦 / 像笔记堆砌 / 读者看不懂 / 结构乱 / 术语没解释 / 有歧义. Make sure to use this skill for any task about making technical writing clear and readable for a defined audience, even if the user doesn't explicitly say "写作" or "skill" — the trigger is the intent to produce reader-friendly explanatory writing.
+  Write or rewrite explanatory technical documents and articles for a specific target audience — especially first-time / beginner readers — in a clear, guiding "讲解体" (explanatory prose) style rather than terse notes. Use this skill whenever the user wants to 写文章 / 写技术文档 / 整理成文档 / 写博客 / 科普 / 讲清楚一个概念, or asks to 润色 / 改写 / 重构 an article for readability, or to 把讨论/资料总结成一篇文档. Also trigger when the user complains a document is 太简略 / 太啰嗦 / 像笔记堆砌 / 读者看不懂 / 结构乱 / 术语没解释 / 有歧义. Also use it to turn a finished draft into a WeChat version: 公众号化 / 适配公众号 / 这篇发公众号 / 太长了没人看完 / 发之前精炼一下. Make sure to use this skill for any task about making technical writing clear and readable for a defined audience, even if the user doesn't explicitly say "写作" or "skill" — the trigger is the intent to produce reader-friendly explanatory writing.
   边界：本 skill 管的是**读者懂不懂**——结构、信息顺序、术语解释、详略。稿子结构已经没问题、用户抱怨的是**读起来的口气**（生硬 / 不够口语 / 像说明书 / 太正式 / 念着别扭 / 说人话 / 更自然点），那是语体，归 `tech-writer-voice`；抱怨**像 AI 写的**（满屏加粗 / 套路句式 / 空转），归 `tech-writer-deslop`。这两类别拿本 skill 接：它是重流程（定读者 → 搭骨架 → 读者测试），为了调口气跑一遍代价太大，还容易顺手动了结构。「润色」这个词三家都沾，判断依据是用户到底在抱怨什么。
 ---
 
@@ -27,7 +27,8 @@ description: |
 ## 选这次要做的事
 
 - **写清楚或删减**：先定读者读完要能回答什么。删长表前，把只在表里出现、会改变读者选法的条件移进正文或图；先砍重复导读、重复总结和清单，再压句子。不擅自定字数或压缩比例。选型稿要留得下「选哪个、凭什么、什么时候搭配或省一步」，结尾用不同于主例子的场景验这条判断。
-- **标题或发布版**：作者已选定的标题原样保留。需要拟标题时，保住指定的主题词和工具名，把正文能回答的具体问题或取舍写出来，别只说「重新思考」「深入理解」这类动作。候选从不同的钩子出发（人物、数字、读者的痛点），给推荐和理由，别只交平铺直叙的描述式标题。读者不是专门来查某个工具时，主词用他会搜的大类（「AI 3D建模」），案例里的东西（「跑车」）只当画面；卖点写他能学到的方法（「提示词优化方法」），不写装方法的容器（「两个 skill」）。标题换了说法，开头也跟着改，点进来第一眼要接得上。确需微信公众号适配时用 `wechat-finetune`；只说面向人读，或同时用于多个平台，不等于要跑公众号发布流程。
+- **标题或发布版**：作者已选定的标题原样保留。需要拟标题时，保住指定的主题词和工具名，把正文能回答的具体问题或取舍写出来，别只说「重新思考」「深入理解」这类动作。候选从不同的钩子出发（人物、数字、读者的痛点），给推荐和理由，别只交平铺直叙的描述式标题。读者不是专门来查某个工具时，主词用他会搜的大类（「AI 3D建模」），案例里的东西（「跑车」）只当画面；卖点写他能学到的方法（「提示词优化方法」），不写装方法的容器（「两个 skill」）。标题换了说法，开头也跟着改，点进来第一眼要接得上。要拟多个平台的标题，用 `md2publish-packaging`。
+- **改成公众号版**：说「公众号化 / 适配公众号 / 这篇发公众号 / 太长了没人看完 / 发之前精炼一下」时，读 [公众号版](references/wechat.md)，从选定的稿另存一份。只说面向人读，或同时用于多个平台，不等于要跑公众号发布流程。
 - **正文配图**：用户要求配图、要图解稿或尽量用图说清、报图不清楚，或正文有一处顺序、关系或选择用图更好说明时，读 [配图参考](references/visuals.md)。这一步可以单独做，不重写全文。
 - **多个阶段同时要求**：只走需要的步骤：先结构和内容，再 `tech-writer-deslop`，再以去味结果为输入用 `tech-writer-voice`。保留原稿和去味中间稿，交一份最终稿；不从原稿各开一条线。新增或纠正事实另列，不混进风格改写。说明图里的字也是正文，两步都连图源 HTML 一起扫，改了字就导出新版本的图。
 
